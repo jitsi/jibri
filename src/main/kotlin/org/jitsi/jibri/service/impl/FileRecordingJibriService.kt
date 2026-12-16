@@ -159,7 +159,10 @@ class FileRecordingJibriService(
     }
 
     init {
-        logger.info("Writing recording to $sessionRecordingDirectory, finalize script path $finalizeScriptPath")
+        logger.info(
+            "Writing recording to $sessionRecordingDirectory, finalize script path " +
+                finalizeScriptPath.ifBlank { "(none)" }
+        )
         sink = FileSink(
             sessionRecordingDirectory,
             fileRecordingParams.callParams.callUrlInfo.callName
@@ -170,10 +173,12 @@ class FileRecordingJibriService(
 
         jibriServiceFinalizer = JibriServiceFinalizeCommandRunner(
             processFactory,
-            listOf(
-                finalizeScriptPath,
-                sessionRecordingDirectory.toString()
-            )
+            // A blank path means that no finalize script is configured.
+            if (finalizeScriptPath.isBlank()) {
+                emptyList()
+            } else {
+                listOf(finalizeScriptPath, sessionRecordingDirectory.toString())
+            }
         )
     }
 
