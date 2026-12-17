@@ -18,6 +18,7 @@
 package org.jitsi.jibri.service.impl
 
 import com.github.marschall.memoryfilesystem.MemoryFileSystemBuilder
+import com.typesafe.config.ConfigFactory
 import io.kotest.core.spec.IsolationMode
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.collections.shouldHaveSize
@@ -30,9 +31,11 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import org.jitsi.config.TypesafeConfigSource
 import org.jitsi.jibri.CallUrlInfo
 import org.jitsi.jibri.capture.ffmpeg.FfmpegCapturer
 import org.jitsi.jibri.capture.ffmpeg.FfmpegFailedToStart
+import org.jitsi.jibri.config.Config
 import org.jitsi.jibri.config.XmppCredentials
 import org.jitsi.jibri.error.JibriError
 import org.jitsi.jibri.helpers.SeleniumMockHelper
@@ -80,13 +83,15 @@ internal class FileRecordingJibriServiceTest : ShouldSpec() {
     private val capturerMockHelper = CapturerMockHelper()
     private val processFactory: ProcessFactory = mockk()
     private val statusUpdates = mutableListOf<ComponentState>()
-    private val fileRecordingJibriService = FileRecordingJibriService(
-        fileRecordingParams,
-        seleniumMockHelper.mock,
-        capturerMockHelper.mock,
-        processFactory,
-        fs
-    ).also {
+    private val fileRecordingJibriService = withFinalizeScript("/path/to/finalize") {
+        FileRecordingJibriService(
+            fileRecordingParams,
+            seleniumMockHelper.mock,
+            capturerMockHelper.mock,
+            processFactory,
+            fs
+        )
+    }.also {
         it.addStatusHandler(statusUpdates::add)
     }
 
@@ -206,6 +211,31 @@ internal class FileRecordingJibriServiceTest : ShouldSpec() {
                 }
             }
         }
+        context("stopping a service with the default config, which has no finalize script") {
+            val selenium = SeleniumMockHelper()
+            val capturer = CapturerMockHelper()
+            val service = FileRecordingJibriService(
+                fileRecordingParams,
+                selenium.mock,
+                capturer.mock,
+                processFactory,
+                fs
+            )
+            service.start()
+            selenium.startSuccessfully()
+            capturer.startSuccessfully()
+            Files.createFile(fs.getPath(capturer.sink.path))
+            every { selenium.mock.getParticipants() } returns listOf(mapOf("a" to "b"))
+
+            service.stop()
+
+            should("write the metadata file") {
+                Files.exists(fs.getPath(recordingsDir.toString(), sessionId, "metadata.json")) shouldBe true
+            }
+            should("not run a finalize process") {
+                verify(exactly = 0) { processFactory.createProcess(any(), any(), any()) }
+            }
+        }
         context("starting a tiled recording") {
             val jibriMetrics: JibriMetrics = mockk(relaxed = true)
             val tiledSelenium = SeleniumMockHelper()
@@ -261,6 +291,21 @@ internal class FileRecordingJibriServiceTest : ShouldSpec() {
                 // The sanitized version should replace all special chars with underscores
                 Files.exists(fs.getPath(recordingsDir.toString(), "foo_bar_baz")) shouldBe true
             }
+        }
+    }
+
+    /** Creates the service with the given jibri.recording.finalize-script. The service reads it in its constructor. */
+    private fun <T> withFinalizeScript(path: String, block: () -> T): T {
+        val saved = Config.configSource
+        Config.configSource = TypesafeConfigSource(
+            "test",
+            ConfigFactory.parseString("jibri.recording.finalize-script = \"$path\"")
+                .withFallback(ConfigFactory.load())
+        )
+        return try {
+            block()
+        } finally {
+            Config.configSource = saved
         }
     }
 
