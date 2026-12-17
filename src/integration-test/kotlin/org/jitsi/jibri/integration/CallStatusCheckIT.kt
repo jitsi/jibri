@@ -108,11 +108,7 @@ class CallStatusCheckIT : ShouldSpec({
                     }
                 }
 
-                // ExternalAPIPage counts participants hidden from the recorder, so to it the call is never empty while
-                // one of them is there.  Turn this on for both once it leaves them out, like AppCallPage does.
-                should("finish when only participants hidden from the recorder stay").config(
-                    enabled = impl == CallPageImpl.APP
-                ) {
+                should("finish when only participants hidden from the recorder stay") {
                     val roomName = TestDeployment.randomRoomName("checkhidden")
                     JibriBrowser(impl).use { jibri ->
                         jibri.joinOrFail(roomName)

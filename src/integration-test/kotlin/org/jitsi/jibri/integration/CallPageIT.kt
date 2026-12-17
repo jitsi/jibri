@@ -232,14 +232,24 @@ class CallPageIT : ShouldSpec({
 
                             await(description = "jibri to see the hidden participant as hidden") {
                                 jibri.page.numHiddenParticipants() shouldBe 1
+                                jibri.page.getNumParticipants() shouldBe 2
                             }
+
+                            // The muted count is compared with the number of participants, so it has to leave out
+                            // the same ones.
+                            hidden.setMuted(true)
+                            visible.setMuted(true)
+                            await(description = "jibri to see the visible participant muted") {
+                                jibri.page.numRemoteParticipantsMuted() shouldBe 1
+                            }
+                            staysTrue { jibri.page.numRemoteParticipantsMuted() shouldBe 1 }
                         }
+
+                        await(description = "jibri to see nobody but the hidden participant") {
+                            jibri.page.isCallEmpty() shouldBe true
+                        }
+                        jibri.page.numHiddenParticipants() shouldBe 1
                     }
-                    // getNumParticipants is deliberately not asserted here: AppCallPage leaves
-                    // participants hidden from the recorder out of it, ExternalAPIPage counts them,
-                    // because the External API's getRoomsInfo only filters on isHidden().  That makes
-                    // isCallEmpty disagree between the two for a conference with nobody but hidden
-                    // participants left in it.  Tighten this once they agree.
                 }
             }
 
@@ -279,8 +289,10 @@ class CallPageIT : ShouldSpec({
                         participant.join(roomName)
                         MeetParticipant("observer").use { observer ->
                             observer.join(roomName)
-                            await(description = "jibri to see both participants") {
+                            // Somebody who just joined counts as muted until their sources are announced.
+                            await(description = "jibri to see both participants unmuted") {
                                 jibri.page.getNumParticipants() shouldBe 3
+                                jibri.page.numRemoteParticipantsMuted() shouldBe 0
                             }
 
                             // The observer tells us when the mute went through, because jibri must not react to it.
