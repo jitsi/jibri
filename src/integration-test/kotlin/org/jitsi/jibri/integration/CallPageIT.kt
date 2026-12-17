@@ -16,11 +16,13 @@
 
 package org.jitsi.jibri.integration
 
-import io.kotest.assertions.fail
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
+import org.jitsi.jibri.selenium.pageobjects.TileLayout
+import org.jitsi.jibri.service.RecordingProfile
+import org.jitsi.jibri.service.ScreenConfig
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -267,20 +269,235 @@ class CallPageIT : ShouldSpec({
                     }
                 }
             }
+
+            should("not count a participant with only one of audio and video muted as muted") {
+                val roomName = TestDeployment.randomRoomName("jibripartialmute")
+                JibriBrowser(impl).use { jibri ->
+                    jibri.joinOrFail(roomName)
+
+                    MeetParticipant("participant-1").use { participant ->
+                        participant.join(roomName)
+                        MeetParticipant("observer").use { observer ->
+                            observer.join(roomName)
+                            await(description = "jibri to see both participants") {
+                                jibri.page.getNumParticipants() shouldBe 3
+                            }
+
+                            // The observer tells us when the mute went through, because jibri must not react to it.
+                            fun awaitMuted(audio: Boolean, video: Boolean) =
+                                await(description = "audio muted=$audio, video muted=$video") {
+                                    val seen = observer.remoteParticipants()
+                                        .single { it["displayName"] == "participant-1" }
+                                    seen["audioMuted"] shouldBe audio
+                                    seen["videoMuted"] shouldBe video
+                                }
+
+                            participant.setAudioMuted(true)
+                            awaitMuted(audio = true, video = false)
+                            staysTrue { jibri.page.numRemoteParticipantsMuted() shouldBe 0 }
+
+                            participant.setVideoMuted(true)
+                            await(description = "jibri to count the fully muted participant") {
+                                jibri.page.numRemoteParticipantsMuted() shouldBe 1
+                            }
+
+                            participant.setAudioMuted(false)
+                            awaitMuted(audio = false, video = true)
+                            await(description = "jibri to stop counting the participant") {
+                                jibri.page.numRemoteParticipantsMuted() shouldBe 0
+                            }
+                        }
+                    }
+                }
+            }
+
+            should("report the identity of a participant who was there before it") {
+                val roomName = TestDeployment.randomRoomName("jibriearly")
+                val user = mapOf("id" to "user-1", "name" to "Name In Token", "email" to "first@example.com")
+                MeetParticipant("participant-1", user).use { participant ->
+                    participant.join(roomName)
+
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.joinOrFail(roomName)
+                        jibri.page.injectParticipantTrackerScript() shouldBe true
+
+                        await(description = "jibri to record the participant's identity") {
+                            val identity = jibri.page.getParticipants().single()["user"] as Map<*, *>
+                            identity["id"] shouldBe "user-1"
+                            identity["email"] shouldBe "first@example.com"
+                            identity["name"] shouldBe "Name In Token"
+                        }
+                    }
+                }
+            }
+
+            should("leave a conference which other participants stay in") {
+                val roomName = TestDeployment.randomRoomName("jibrileave")
+                MeetParticipant("participant-1").use { first ->
+                    first.join(roomName)
+                    MeetParticipant("participant-2").use { second ->
+                        second.join(roomName)
+
+                        JibriBrowser(impl).use { jibri ->
+                            jibri.joinOrFail(roomName)
+                            await(description = "the participant to see jibri") {
+                                first.remoteParticipants().size shouldBe 2
+                            }
+
+                            jibri.page.leave() shouldBe true
+                            // Before the browser goes away, so this is the leave and not the connection dropping.
+                            await(description = "the participant to see jibri leave", timeout = 5.seconds) {
+                                first.remoteParticipants().size shouldBe 1
+                            }
+                        }
+                    }
+                }
+            }
+
+            should("notice that a participant is gone when they never left") {
+                val roomName = TestDeployment.randomRoomName("jibricrash")
+                JibriBrowser(impl).use { jibri ->
+                    jibri.joinOrFail(roomName)
+
+                    MeetParticipant("participant-1").use { participant ->
+                        participant.join(roomName)
+                        await(description = "jibri to see the participant") {
+                            jibri.page.isCallEmpty() shouldBe false
+                        }
+
+                        participant.crash()
+                        // The participant stays in the room until prosody gives up on the connection.
+                        await(description = "jibri to see the conference empty", timeout = 120.seconds) {
+                            jibri.page.isCallEmpty() shouldBe true
+                        }
+                    }
+                }
+            }
+
+            should("join the room it is authorized for") {
+                val roomName = TestDeployment.randomRoomName("jibriauthorized")
+                JibriBrowser(impl).use { jibri ->
+                    jibri.joinOrFail(roomName, authorizedRoom = TestDeployment.roomJid(roomName))
+                    jibri.page.getNumParticipants() shouldBe 1
+                }
+            }
+
+            should("join the room it is authorized for when the room has breakout rooms") {
+                // The External API gives the JID of the room in another form once there are breakout rooms.
+                val roomName = TestDeployment.randomRoomName("jibribreakout")
+                MeetParticipant("moderator").use { moderator ->
+                    moderator.join(roomName)
+                    moderator.createBreakoutRoom("breakout")
+
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.joinOrFail(roomName, authorizedRoom = TestDeployment.roomJid(roomName))
+                        await(description = "jibri to see the moderator") {
+                            jibri.page.getNumParticipants() shouldBe 2
+                        }
+                    }
+                }
+            }
+
+            should("join a room of a tenant, and not take it for the same room without the tenant") {
+                val roomName = TestDeployment.randomRoomName("jibritenant")
+                val tenant = "tenant1"
+                MeetParticipant("participant-1").use { participant ->
+                    participant.join(roomName, tenant)
+
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.joinOrFail(
+                            roomName,
+                            tenant = tenant,
+                            authorizedRoom = TestDeployment.roomJid(roomName, tenant)
+                        )
+                        await(description = "jibri to be in the same room as the participant") {
+                            jibri.page.getNumParticipants() shouldBe 2
+                        }
+                    }
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.join(
+                            roomName,
+                            tenant = tenant,
+                            authorizedRoom = TestDeployment.roomJid(roomName)
+                        ) shouldBe false
+                    }
+                }
+            }
+
+            should("leave and fail the join when the room is not the one it is authorized for") {
+                val roomName = TestDeployment.randomRoomName("jibriother")
+                MeetParticipant("participant-1").use { participant ->
+                    participant.join(roomName)
+
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.join(
+                            roomName,
+                            authorizedRoom = TestDeployment.roomJid("$roomName-authorized")
+                        ) shouldBe false
+                        // The browser is still open here, so jibri really left.
+                        await(description = "the participant to be alone", timeout = 5.seconds) {
+                            participant.remoteParticipants().size shouldBe 0
+                        }
+                    }
+                }
+            }
+
+            should("switch tile view on and off") {
+                val roomName = TestDeployment.randomRoomName("jibritile")
+                MeetParticipant("participant-1").use { first ->
+                    first.join(roomName)
+                    MeetParticipant("participant-2").use { second ->
+                        second.join(roomName)
+
+                        JibriBrowser(impl).use { jibri ->
+                            jibri.joinOrFail(roomName)
+                            await(description = "jibri to see both participants") {
+                                jibri.page.getNumParticipants() shouldBe 3
+                            }
+
+                            jibri.page.setTileView(true) shouldBe true
+                            await(description = "the client to show tiles") {
+                                jibri.isShowingTiles() shouldBe true
+                            }
+                            jibri.page.setTileView(false) shouldBe true
+                            await(description = "the client to stop showing tiles") {
+                                jibri.isShowingTiles() shouldBe false
+                            }
+                        }
+                    }
+                }
+            }
+
+            ScreenConfig.tileCanvases.forEach { canvas ->
+                should("get ${canvas.tileCount} tiles of ${canvas.tileResolution} on a ${canvas.canvas} canvas") {
+                    // Somebody measured these canvases by hand.  This fails when the client starts to lay tiles
+                    // out in another way, and the canvas has to be measured again.
+                    val roomName = TestDeployment.randomRoomName("jibricanvas")
+                    JibriBrowser(impl).use { jibri ->
+                        jibri.setViewport(canvas.canvas)
+                        val profile = RecordingProfile(canvas.canvas, canvas.tileResolution, canvas.tileCount)
+                        jibri.joinOrFail(roomName, extraUrlParams = profile.urlParams())
+                        jibri.page.setTileView(true) shouldBe true
+
+                        val participants = mutableListOf<MeetParticipant>()
+                        try {
+                            repeat(canvas.tileCount) {
+                                participants += MeetParticipant("participant-$it").apply { join(roomName) }
+                            }
+                            await(description = "the client to show the tiles in the requested size") {
+                                jibri.displayedTileSizes() shouldBe List(canvas.tileCount) { canvas.tileResolution }
+                            }
+                            // Only AppCallPage can read the layout, see ExternalAPIPage.getTileLayout.
+                            jibri.page.getTileLayout() shouldBe when (impl) {
+                                CallPageImpl.APP -> TileLayout(canvas.tileCount, canvas.tileResolution)
+                                CallPageImpl.EXTERNAL_API -> null
+                            }
+                        } finally {
+                            participants.forEach { it.close() }
+                        }
+                    }
+                }
+            }
         }
     }
 })
-
-/**
- * Joins [roomName], failing the test with the browser log attached if the join did not succeed: without it
- * a failed join says nothing about why the page could not reach the deployment.
- */
-private fun JibriBrowser.joinOrFail(
-    roomName: String,
-    mode: JoinMode = JoinMode.RECORDER,
-    extraUrlParams: List<String> = listOf()
-) {
-    if (!join(roomName, mode, extraUrlParams)) {
-        fail("Failed to join $roomName as $mode. Browser log:\n${browserLogs().joinToString("\n")}")
-    }
-}

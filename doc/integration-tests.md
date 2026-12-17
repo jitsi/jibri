@@ -55,14 +55,23 @@ mvn -Pintegration-tests -Djibri.test.base-url=https://localhost:9443 ...
 mvn -Pintegration-tests -Djibri.test.headless=false ...
 ```
 
-### Media does not flow on docker desktop
+### When docker runs in a VM
 
-The browsers run on the host and the jvb runs in a container with its media port published, which relies
-on docker forwarding UDP to the host.  Docker Desktop (macOS, Windows) does not do this reliably, so ICE
-never connects and the assertions that depend on media — `isIceConnected`, and the mute state of remote
-participants — fail locally even though the deployment is healthy.  The scenarios that only need
-signalling still run.  On Linux, where the host can reach the container directly, everything works, which
-is what the `Integration tests` github workflow runs.
+The browsers run on the host and the jvb runs in a container with its media port published, so media relies
+on UDP getting from the host to the container.  On Linux, which is what the `Integration tests` github
+workflow runs on, that works as it is.
+
+With colima on macOS, give the VM an address the host can reach (`colima start --network-address`) and have
+the jvb advertise that one, so that media does not depend on UDP being forwarded on the loopback address:
+
+```bash
+JVB_ADVERTISE_IPS=$(colima list -j | jq -r .address) ./resources/integration-tests/deployment.sh up
+```
+
+Colima only shares the home directory with the VM, so the checkout has to be somewhere under it.
+
+Docker Desktop does not forward UDP reliably and its VM has no address of its own.  ICE never connects
+there, so the scenarios that depend on media fail even though the deployment is healthy.
 
 ## What the deployment is configured for
 
@@ -77,8 +86,26 @@ them:
   turn on AV moderation depend on.
 * **jicofo's REST interface**, so the readiness check can see when a bridge has joined the brewery.
 
+* **A recorder account** (`ENABLE_RECORDING`), on the hidden domain.  It is what a recording jibri logs in
+  with in production, which makes it invisible to the participants and lets it into rooms with a password or
+  a lobby.  Its password is fixed, so that the tests know it.
+
+## The tests
+
+| Class | What it is for |
+| --- | --- |
+| `CallPageIT` | What a recording jibri asks of a `CallPage`: joining, leaving, the room check, the participants, tile view |
+| `SipGatewayCallPageIT` | What only a SIP gateway jibri asks of it: its own mute state, raising its hand |
+| `CallStatusCheckIT` | When a call counts as empty, all muted or without media, with real participants and a fake clock |
+| `JibriSessionIT` | Whole sessions through `JibriSelenium`: the login, the DTMF commands, and ending on a real clock |
+
 ## Adding tests
 
-`CallPageIT` runs every scenario against both `CallPage` implementations.  Conferences settle
+Every scenario runs against both `CallPage` implementations.  Conferences settle
 asynchronously, so assert through `await { }` rather than directly — a participant that just joined is not
-yet visible to everyone, and mute state takes a moment to propagate.
+yet visible to everyone, and mute state takes a moment to propagate.  To assert that something does *not* happen,
+use `staysTrue { }`.
+
+The timeouts of the call status checks are minutes long, so test them in `CallStatusCheckIT` with a
+`FakeClock`.  `JibriSessionIT` waits for real, with `all-muted-timeout` set to 20 seconds in the `pom.xml`
+profile.

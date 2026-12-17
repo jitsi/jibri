@@ -76,7 +76,7 @@ class MeetParticipant(
     private val page: Page = context.newPage()
 
     /** Joins [roomName] and waits until the conference has actually been joined. */
-    fun join(roomName: String): MeetParticipant {
+    fun join(roomName: String, tenant: String = ""): MeetParticipant {
         // Note that the prejoin page is turned off by the deployment rather than here: overriding
         // prejoinConfig.enabled from the url makes jitsi-meet start without media, and these participants
         // are the only source of media in the conference.
@@ -90,13 +90,37 @@ class MeetParticipant(
             "userInfo.displayName=\"$displayName\""
         )
         val token = userContext?.let { "?jwt=${TestDeployment.jwtFor(it)}" } ?: ""
-        page.navigate("${TestDeployment.baseUrl}/$roomName$token#${urlParams.joinToString("&")}")
+        val path = if (tenant.isEmpty()) roomName else "$tenant/$roomName"
+        page.navigate("${TestDeployment.baseUrl}/$path$token#${urlParams.joinToString("&")}")
         page.waitForFunction(
             "() => Boolean(window.APP?.conference?._room?.isJoined())",
             null,
             Page.WaitForFunctionOptions().setTimeout(JOIN_TIMEOUT_MS)
         )
         return this
+    }
+
+    /** Mutes or unmutes audio only. */
+    fun setAudioMuted(muted: Boolean) {
+        page.evaluate("(muted) => { APP.conference.muteAudio(muted); }", muted)
+    }
+
+    /** Mutes or unmutes video only. */
+    fun setVideoMuted(muted: Boolean) {
+        page.evaluate("(muted) => { APP.conference.muteVideo(muted); }", muted)
+    }
+
+    /**
+     * Stops sending media without muting, so that everybody else still sees this participant as unmuted.  This is
+     * what a participant whose media does not get through looks like.
+     */
+    fun stopSendingMedia() {
+        page.evaluate(
+            """
+            () => Promise.all(APP.conference._room.jvbJingleSession.peerconnection.peerconnection.getSenders()
+                .map(sender => sender.replaceTrack(null)))
+            """.trimIndent()
+        )
     }
 
     /** Mutes or unmutes both audio and video. */
@@ -147,6 +171,30 @@ class MeetParticipant(
         )
     }
 
+    /** Sets a password on the room.  Only a moderator can do this. */
+    fun lockRoom(password: String) {
+        awaitModerator()
+        page.evaluate("(password) => APP.conference._room.lock(password)", password)
+    }
+
+    /** Turns the lobby on.  Only a moderator can do this. */
+    fun enableLobby() {
+        awaitModerator()
+        page.evaluate("() => APP.conference._room.enableLobby()")
+    }
+
+    /** Creates a breakout room, and waits until the room has announced it.  Only a moderator can do this. */
+    fun createBreakoutRoom(subject: String) {
+        awaitModerator()
+        page.evaluate(
+            "(subject) => { APP.conference._room.getBreakoutRooms().createBreakoutRoom(subject); }",
+            subject
+        )
+        page.waitForFunction(
+            "() => Object.keys(APP.store.getState()['features/breakout-rooms'].rooms || {}).length > 1"
+        )
+    }
+
     /** Turns AV moderation on or off for [mediaType] ("audio" or "video").  Only a moderator can do this. */
     fun setAvModerationEnabled(mediaType: String, enabled: Boolean) {
         awaitModerator()
@@ -182,6 +230,7 @@ class MeetParticipant(
                 return {
                     id: p.getId(),
                     displayName: p.getDisplayName(),
+                    hidden: p.isHidden(),
                     audioMuted: p.isAudioMuted(),
                     videoMuted: p.isVideoMuted(),
                     raisedHand: Number(stored?.raisedHandTimestamp || 0) > 0
@@ -190,6 +239,14 @@ class MeetParticipant(
             """.trimIndent()
         )
         return result as? List<Map<String, Any?>> ?: listOf()
+    }
+
+    /**
+     * Goes away without leaving, like a participant whose browser crashed.  The others see it in the room until
+     * prosody gives up on its connection.
+     */
+    fun crash() {
+        browser.close()
     }
 
     /** The single remote participant, which in these tests is always jibri. */

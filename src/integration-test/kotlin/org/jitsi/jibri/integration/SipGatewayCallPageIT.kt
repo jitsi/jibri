@@ -16,7 +16,6 @@
 
 package org.jitsi.jibri.integration
 
-import io.kotest.assertions.fail
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
@@ -37,7 +36,7 @@ class SipGatewayCallPageIT : ShouldSpec({
                     participant.join(roomName)
 
                     JibriBrowser(impl).use { jibri ->
-                        jibri.joinOrSipFail(roomName)
+                        jibri.joinOrFail(roomName, JoinMode.SIP_GATEWAY)
                         jibri.page.isLocalAudioMuted() shouldBe true
                         jibri.page.isLocalVideoMuted() shouldBe true
 
@@ -64,7 +63,7 @@ class SipGatewayCallPageIT : ShouldSpec({
                     participant.join(roomName)
 
                     JibriBrowser(impl).use { jibri ->
-                        jibri.joinOrSipFail(roomName)
+                        jibri.joinOrFail(roomName, JoinMode.SIP_GATEWAY)
                         jibri.page.unmute() shouldBe true
                         await(description = "jibri to start out unmuted") {
                             jibri.page.isLocalAudioMuted() shouldBe false
@@ -100,7 +99,7 @@ class SipGatewayCallPageIT : ShouldSpec({
                     participant.join(roomName)
 
                     JibriBrowser(impl).use { jibri ->
-                        jibri.joinOrSipFail(roomName)
+                        jibri.joinOrFail(roomName, JoinMode.SIP_GATEWAY)
                         await(description = "the participant to see jibri") {
                             participant.remoteParticipants().size shouldBe 1
                         }
@@ -128,7 +127,7 @@ class SipGatewayCallPageIT : ShouldSpec({
                     moderator.setAvModerationEnabled("video", true)
 
                     JibriBrowser(impl).use { jibri ->
-                        jibri.joinOrSipFail(roomName)
+                        jibri.joinOrFail(roomName, JoinMode.SIP_GATEWAY)
 
                         // This is what makes handleDtmfStar6 raise a hand instead of trying to unmute.
                         await(description = "jibri to see that it is force muted") {
@@ -152,10 +151,3 @@ class SipGatewayCallPageIT : ShouldSpec({
         }
     }
 })
-
-/** Joins [roomName] the way a SIP gateway jibri does, failing with the browser log if it does not work. */
-private fun JibriBrowser.joinOrSipFail(roomName: String) {
-    if (!join(roomName, JoinMode.SIP_GATEWAY)) {
-        fail("Failed to join $roomName as a SIP gateway. Browser log:\n${browserLogs().joinToString("\n")}")
-    }
-}

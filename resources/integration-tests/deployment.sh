@@ -127,7 +127,11 @@ JICOFO_AUTH_PASSWORD=$(openssl rand -hex 16)
 JVB_AUTH_PASSWORD=$(openssl rand -hex 16)
 JIGASI_XMPP_PASSWORD=$(openssl rand -hex 16)
 JIGASI_TRANSCRIBER_PASSWORD=$(openssl rand -hex 16)
-JIBRI_RECORDER_PASSWORD=$(openssl rand -hex 16)
+# Creates the account, on the hidden domain, that a recording jibri joins with.  No jibri container is
+# started: the tests are the jibri.
+ENABLE_RECORDING=1
+JIBRI_RECORDER_USER=recorder
+JIBRI_RECORDER_PASSWORD=jibri-integration-tests-recorder
 JIBRI_XMPP_PASSWORD=$(openssl rand -hex 16)
 ENVEOF
 }

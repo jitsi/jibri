@@ -515,6 +515,9 @@
                             <systemPropertyVariables>
                                 <jibri.test.base-url>${jibri.test.base-url}</jibri.test.base-url>
                                 <jibri.test.headless>${jibri.test.headless}</jibri.test.headless>
+                                <!-- Short enough to wait for in a test. The other timeouts are tested with a fake clock. -->
+                                <jibri.call-status-checks.all-muted-timeout>20 seconds</jibri.call-status-checks.all-muted-timeout>
+                                <webdriver.chrome.logfile>${project.build.directory}/chromedriver.log</webdriver.chrome.logfile>
                                 <java.util.logging.config.file>${project.basedir}/lib/test-logging.properties</java.util.logging.config.file>
                             </systemPropertyVariables>
                         </configuration>

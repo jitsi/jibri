@@ -16,12 +16,15 @@
 
 package org.jitsi.jibri.integration
 
+import io.kotest.assertions.fail
 import org.jitsi.jibri.CallUrlInfo
 import org.jitsi.jibri.selenium.RECORDING_URL_OPTIONS
 import org.jitsi.jibri.selenium.SIP_GW_URL_OPTIONS
 import org.jitsi.jibri.selenium.pageobjects.AppCallPage
 import org.jitsi.jibri.selenium.pageobjects.CallPage
 import org.jitsi.jibri.selenium.pageobjects.ExternalAPIPage
+import org.jitsi.jibri.util.Resolution
+import org.jxmpp.jid.EntityBareJid
 import org.openqa.selenium.chrome.ChromeDriver
 import org.openqa.selenium.chrome.ChromeOptions
 import org.openqa.selenium.logging.LogType
@@ -54,7 +57,7 @@ enum class JoinMode(val urlParams: List<String>) {
  * A chrome instance driven by selenium the same way jibri drives it in production, joined to a conference
  * through one of the [CallPage] implementations.
  */
-class JibriBrowser(impl: CallPageImpl) : AutoCloseable {
+class JibriBrowser(private val impl: CallPageImpl) : AutoCloseable {
     private val driver: ChromeDriver = ChromeDriver(chromeOptions())
     val page: CallPage = impl.create(driver)
 
@@ -62,11 +65,86 @@ class JibriBrowser(impl: CallPageImpl) : AutoCloseable {
         driver.manage().timeouts().pageLoadTimeout(Duration.ofSeconds(60))
     }
 
-    /** Joins [roomName] with the url params jibri uses in [mode].  Returns whether the join succeeded. */
-    fun join(roomName: String, mode: JoinMode = JoinMode.RECORDER, extraUrlParams: List<String> = listOf()): Boolean =
-        page.visit(
-            CallUrlInfo(TestDeployment.baseUrl, roomName, urlParams = mode.urlParams + extraUrlParams)
+    /**
+     * Joins [roomName] with the url params jibri uses in [mode].  Returns whether the join succeeded.
+     *
+     * [authorizedRoom] is the room from the start request, which jibri checks the joined room against.
+     */
+    fun join(
+        roomName: String,
+        mode: JoinMode = JoinMode.RECORDER,
+        extraUrlParams: List<String> = listOf(),
+        tenant: String = "",
+        authorizedRoom: EntityBareJid? = null
+    ): Boolean = page.visit(
+        CallUrlInfo(
+            baseUrl = if (tenant.isEmpty()) TestDeployment.baseUrl else "${TestDeployment.baseUrl}/$tenant",
+            callName = roomName,
+            tenant = tenant,
+            urlParams = mode.urlParams + extraUrlParams,
+            authorizedRoom = authorizedRoom
         )
+    )
+
+    /**
+     * Same as [join], but fails the test with the browser log attached if the join did not succeed: without it
+     * a failed join says nothing about why the page could not reach the deployment.
+     */
+    fun joinOrFail(
+        roomName: String,
+        mode: JoinMode = JoinMode.RECORDER,
+        extraUrlParams: List<String> = listOf(),
+        tenant: String = "",
+        authorizedRoom: EntityBareJid? = null
+    ) {
+        if (!join(roomName, mode, extraUrlParams, tenant, authorizedRoom)) {
+            fail("Failed to join $roomName as $mode. Browser log:\n${browserLogs().joinToString("\n")}")
+        }
+    }
+
+    /** Gives the page exactly [size], the way it has the whole screen in production. */
+    fun setViewport(size: Resolution) {
+        driver.executeCdpCommand(
+            "Emulation.setDeviceMetricsOverride",
+            mapOf("width" to size.width, "height" to size.height, "deviceScaleFactor" to 1, "mobile" to false)
+        )
+    }
+
+    /**
+     * Runs [script] in the jitsi-meet client itself.  With the External API the client is in an iframe, which
+     * jibri's own code cannot look into but webdriver can.
+     */
+    fun runInClient(script: String): Any? {
+        if (impl == CallPageImpl.EXTERNAL_API) {
+            driver.switchTo().frame(0)
+        }
+        return try {
+            driver.executeScript(script)
+        } finally {
+            driver.switchTo().defaultContent()
+        }
+    }
+
+    /** Whether the client shows the participants as tiles. */
+    fun isShowingTiles(): Boolean = runInClient(
+        "return document.querySelector('#videoconference_page').classList.contains('tile-view');"
+    ) as Boolean
+
+    /** The size of each tile on the page. */
+    fun displayedTileSizes(): List<Resolution> {
+        val sizes = runInClient(
+            """
+            return Array.from(document.querySelectorAll('.videocontainer[id^="participant_"]'))
+                .map(tile => tile.getBoundingClientRect())
+                .filter(rect => rect.width > 0)
+                .map(rect => [ Math.round(rect.width), Math.round(rect.height) ]);
+            """.trimIndent()
+        ) as List<*>
+        return sizes.map { size ->
+            val (width, height) = (size as List<*>).map { (it as Number).toInt() }
+            Resolution(width, height)
+        }
+    }
 
     /**
      * The warnings and errors from the chrome console, which is where jitsi-meet reports why it could not

@@ -17,6 +17,9 @@
 package org.jitsi.jibri.integration
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
+import org.jitsi.jibri.config.XmppCredentials
+import org.jxmpp.jid.EntityBareJid
+import org.jxmpp.jid.impl.JidCreate
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import javax.crypto.Mac
@@ -49,6 +52,22 @@ object TestDeployment {
 
     /** The XMPP domain of a stock docker-jitsi-meet deployment. */
     const val XMPP_DOMAIN = "meet.jitsi"
+
+    /**
+     * The account a recording jibri logs in with.  It is on the hidden domain, so nobody in the conference
+     * sees it, and the room lets it in past a password and a lobby.
+     */
+    val recorderCredentials = XmppCredentials(
+        domain = "hidden.$XMPP_DOMAIN",
+        username = "recorder",
+        password = "jibri-integration-tests-recorder"
+    )
+
+    /** The JID of [roomName], the way the start request from jicofo names it. */
+    fun roomJid(roomName: String, tenant: String = ""): EntityBareJid {
+        val subdomain = if (tenant.isEmpty()) "" else "$tenant."
+        return JidCreate.entityBareFrom("$roomName@muc.$subdomain$XMPP_DOMAIN")
+    }
 
     /**
      * A token identifying a participant as [user].  Participants only carry an identity in their presence
@@ -101,6 +120,18 @@ fun <T> await(
         if (System.nanoTime() >= deadline) {
             throw AssertionError("Timed out after $timeout waiting for $description", lastFailure)
         }
+        Thread.sleep(interval.inWholeMilliseconds)
+    }
+}
+
+/**
+ * Checks that [block] keeps passing for the whole of [duration].  For asserting that something does not happen,
+ * which a single check straight after the trigger would miss.
+ */
+fun staysTrue(duration: Duration = 5.seconds, interval: Duration = 500.milliseconds, block: () -> Unit) {
+    val deadline = System.nanoTime() + duration.inWholeNanoseconds
+    while (System.nanoTime() < deadline) {
+        block()
         Thread.sleep(interval.inWholeMilliseconds)
     }
 }
