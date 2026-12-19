@@ -218,13 +218,14 @@ class ExternalAPIPage(driver: RemoteWebDriver) : AbstractPageObject(driver), Cal
         false
     }
 
+    /** Returns the number of participants, jibri included, excluding hidden participants. */
     override fun getNumParticipants(): Int {
         val result = callRecorderApiAsync(
             "getRoomsInfo",
             """
             api.getRoomsInfo().then(roomsData => {
                 const mainRoom = (roomsData.rooms || []).find(r => r?.isMainRoom);
-                cb(mainRoom?.participants?.length || 1);
+                cb($VISIBLE_PARTICIPANTS_SCRIPT.length || 1);
             }).catch(() => cb(1));
             """
         ) as? Number
@@ -276,13 +277,17 @@ class ExternalAPIPage(driver: RemoteWebDriver) : AbstractPageObject(driver), Cal
         return result as? List<Map<String, Any>> ?: listOf()
     }
 
+    /**
+     * Return how many of the participants are Jigasi clients.
+     * Note: excludes any participants that are hidden (for example transcribers)
+     */
     override fun numRemoteParticipantsJigasi(): Int {
         val result = callRecorderApiAsync(
             "getRoomsInfo",
             """
             api.getRoomsInfo().then(roomsData => {
                 const mainRoom = (roomsData.rooms || []).find(r => r?.isMainRoom);
-                const numJigasiParticipants = (mainRoom?.participants || []).filter(p => p?.isJigasi === true).length;
+                const numJigasiParticipants = $VISIBLE_PARTICIPANTS_SCRIPT.filter(p => p?.isJigasi === true).length;
                 cb(numJigasiParticipants);
             }).catch(() => cb(0));
             """
@@ -343,7 +348,7 @@ class ExternalAPIPage(driver: RemoteWebDriver) : AbstractPageObject(driver), Cal
             """
             api.getRoomsInfo().then(roomsData => {
                 const mainRoom = (roomsData.rooms || []).find(r => r?.isMainRoom);
-                const numMutedParticipants = (mainRoom?.participants || []).filter(p => {
+                const numMutedParticipants = $VISIBLE_PARTICIPANTS_SCRIPT.filter(p => {
                     return p?.audioMuted === true && p?.videoMuted === true && p?.isJigasi !== true;
                 }).length;
                 cb(numMutedParticipants);
@@ -488,5 +493,14 @@ class ExternalAPIPage(driver: RemoteWebDriver) : AbstractPageObject(driver), Cal
     } catch (t: Throwable) {
         logger.error("Error setting participant properties", t)
         false
+    }
+
+    private companion object {
+        /**
+         * Javascript for the participants of `mainRoom` which are not hidden from jibri. Without its includeHidden
+         * argument, getRoomsInfo leaves out the participants on the hidden domain, but not the ones which are only
+         * hidden from the recorder. It marks those with isHidden.
+         */
+        const val VISIBLE_PARTICIPANTS_SCRIPT = "(mainRoom?.participants || []).filter(p => p?.isHidden !== true)"
     }
 }

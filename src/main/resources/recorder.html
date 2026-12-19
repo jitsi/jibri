@@ -12,6 +12,10 @@
 				width: 100%;
 				height: 100vh;
 			}
+			/* An inline iframe leaves a gap below it, which gives the page a scrollbar that ends up in the recording. */
+			#jitsiMeetContainer iframe {
+				display: block;
+			}
 		</style>
 	</head>
 	<body>
