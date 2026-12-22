@@ -96,6 +96,9 @@
 						apiError: null,
 						localParticipantId: null,
 						localParticipantKicked: false,
+						// The identity of everybody who joined, by participant id. They stay here when they leave,
+						// because this is what goes into the metadata of the recording.
+						participants: new Map(),
 					};
 
 					api.addListener("videoConferenceJoined", ({ id }) => {
@@ -105,6 +108,29 @@
 
 					api.addListener("videoConferenceLeft", () => {
 						window.jibriPageState.conferenceJoined = false;
+					});
+
+					// This also fires for the participants who were in the room before us.
+					api.addListener(
+						"participantJoined",
+						({ id, displayName, userContext }) => {
+							if (userContext) {
+								window.jibriPageState.participants.set(id, {
+									user: {
+										...userContext,
+										...(displayName && { name: displayName }),
+									},
+								});
+							}
+						},
+					);
+
+					api.addListener("displayNameChange", ({ id, displayname }) => {
+						const participant =
+							window.jibriPageState.participants.get(id);
+						if (displayname && participant) {
+							participant.user.name = displayname;
+						}
 					});
 
 					api.addListener("participantKickedOut", ({ kicked }) => {
