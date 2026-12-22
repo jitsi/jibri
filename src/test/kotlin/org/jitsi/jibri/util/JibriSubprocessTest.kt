@@ -21,6 +21,8 @@ import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.Runs
 import io.mockk.every
@@ -38,7 +40,10 @@ internal class JibriSubprocessTest : ShouldSpec() {
     private val processFactory: ProcessFactory = mockk()
     private val processWrapper: ProcessWrapper = mockk(relaxed = true)
     private val processStatePublisher: ProcessStatePublisher = mockk(relaxed = true)
-    private val parentLogger: Logger = mockk(relaxed = true)
+    private val childLogger: Logger = mockk(relaxed = true)
+    private val parentLogger: Logger = mockk(relaxed = true) {
+        every { createChildLogger(any(), any()) } returns childLogger
+    }
 
     @Suppress("MoveLambdaOutsideParentheses")
     private val subprocess = JibriSubprocess(
@@ -86,6 +91,17 @@ internal class JibriSubprocessTest : ShouldSpec() {
                         executorStateUpdates.shouldNotBeEmpty()
                         executorStateUpdates[0] shouldBe procState
                     }
+                }
+            }
+            context("with a stream URL and a password in the command") {
+                subprocess.launch(listOf("ffmpeg", "--password=pw1234", "rtmps://live.example.com/app/key1234"))
+                should("not log the stream key or the password") {
+                    val logged = mutableListOf<Any?>()
+                    verify { childLogger.info(captureNullable(logged)) }
+                    val startLine = logged.joinToString("\n")
+                    startLine shouldContain "rtmps://live.example.com/app/"
+                    startLine shouldNotContain "key1234"
+                    startLine shouldNotContain "pw1234"
                 }
             }
             context("and the start process throwing") {

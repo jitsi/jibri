@@ -66,7 +66,7 @@ internal class OutputParserTest : ShouldSpec() {
                     val status = OutputParser.parse(outputLine)
                     status should beInstanceOf<FfmpegErrorStatus>()
                     status as FfmpegErrorStatus
-                    status.detail.shouldBe(outputLine)
+                    status.detail shouldBe "rtmp://a.rtmp.youtube.com/live2/****: Input/output error"
                     status.error.scope shouldBe ErrorScope.SESSION
                 }
             }
@@ -85,11 +85,12 @@ internal class OutputParserTest : ShouldSpec() {
                     "rtmps://live-api-s.facebook.com:443/rtmp/dkafkjlafkjhsadf: Input/output error"
             ).forEach { (name, outputLine) ->
                 context(name) {
-                    should("be parsed as a bad RTMP URL") {
+                    should("be parsed as a bad RTMP URL, with the stream key masked in the detail") {
                         val status = OutputParser.parse(outputLine)
                         status should beInstanceOf<BadRtmpUrlStatus>()
                         status as FfmpegErrorStatus
-                        status.detail shouldBe outputLine
+                        status.detail shouldBe outputLine.replace("dkafkjlafkjhsadf", "****")
+                        status.error.detail shouldBe outputLine.replace("dkafkjlafkjhsadf", "****")
                         status.error.scope shouldBe ErrorScope.SESSION
                     }
                 }

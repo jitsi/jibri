@@ -43,9 +43,7 @@ class JibriSubprocess(
     private var processStatePublisher: ProcessStatePublisher? = null
 
     fun launch(command: List<String>, env: Map<String, String> = mapOf()) {
-        logger.info(
-            "Starting $name with: ${command.map { if (it.startsWith("--password")) "--password=****" else it }}"
-        )
+        logger.info("Starting $name with: ${command.maskedForLog()}")
         process = processFactory.createProcess(command, logger, env)
         try {
             process?.let {
