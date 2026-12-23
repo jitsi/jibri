@@ -42,6 +42,7 @@ import org.jitsi.jwt.JwtInfo
 import org.jitsi.jwt.RefreshingJwt
 import org.jitsi.metaconfig.optionalconfig
 import org.jitsi.utils.logging2.createLogger
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import javax.net.ssl.SSLContext
 
@@ -109,6 +110,8 @@ class WebhookClient(
                     }
                 } catch (e: HttpRequestTimeoutException) {
                     logger.error("Request to $subscriberBaseUrl timed out")
+                } catch (e: IOException) {
+                    logger.error("Request to $subscriberBaseUrl failed: $e")
                 }
             }
         }
@@ -143,6 +146,8 @@ class WebhookClient(
                     }
                 } catch (e: HttpRequestTimeoutException) {
                     logger.error("Request to $subscriberBaseUrl timed out")
+                } catch (e: IOException) {
+                    logger.error("Request to $subscriberBaseUrl failed: $e")
                 }
             }
         }

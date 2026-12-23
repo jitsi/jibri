@@ -43,6 +43,7 @@ import org.jitsi.jibri.status.JibriStatus
 import org.jitsi.jibri.status.OverallHealth
 import org.jitsi.jibri.util.TaskPools
 import org.jitsi.xmpp.extensions.jibri.JibriIq
+import java.net.ConnectException
 import java.util.logging.Handler
 import java.util.logging.Level
 import java.util.logging.LogRecord
@@ -94,6 +95,10 @@ class WebhookClientTest : ShouldSpec({
                                 } else {
                                     respondOk()
                                 }
+                            }
+
+                            contains("refused") -> {
+                                throw ConnectException("Connection refused")
                             }
 
                             else -> error("Unsupported URL")
@@ -230,6 +235,18 @@ class WebhookClientTest : ShouldSpec({
                         requests.forEach { it.url.toString() shouldContain "/v1/status" }
                     }
                 }
+            }
+        }
+        context("has a subscriber that refuses connections") {
+            client.addSubscriber("https://success")
+            client.addSubscriber("https://refused")
+            should("not throw from updateStatus") {
+                client.updateStatus(goodStatus)
+                requests shouldContainRequestTo "success"
+            }
+            should("not throw from updateSessionStatus") {
+                client.updateSessionStatus(sessionStatus)
+                requests shouldContainRequestTo "success"
             }
         }
     }
