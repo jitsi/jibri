@@ -18,8 +18,13 @@ package org.jitsi.jibri.capture.ffmpeg
 
 import org.jitsi.jibri.error.JibriError
 import org.jitsi.jibri.status.ErrorScope
+import org.jitsi.jibri.util.redactRtmpUrls
 
-open class FfmpegError(scope: ErrorScope, detail: String) : JibriError(scope, detail)
+/**
+ * An error that ffmpeg reported. The detail is usually a line of ffmpeg output, which can contain the RTMP(S) URL of
+ * the stream, so the stream key is masked in it.
+ */
+open class FfmpegError(scope: ErrorScope, detail: String) : JibriError(scope, detail.redactRtmpUrls())
 object FfmpegFailedToStart : FfmpegError(ErrorScope.SYSTEM, "Ffmpeg failed to start")
 class FfmpegUnexpectedSignal(outputLine: String) : FfmpegError(ErrorScope.SESSION, outputLine)
 class BadRtmpUrl(outputLine: String) : FfmpegError(ErrorScope.SESSION, outputLine) {

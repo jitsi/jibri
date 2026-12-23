@@ -36,6 +36,8 @@ import org.jitsi.jibri.util.ProcessState
 import org.jitsi.jibri.util.Resolution
 import org.jitsi.jibri.util.StatusPublisher
 import org.jitsi.jibri.util.getLoggerWithHandler
+import org.jitsi.jibri.util.maskedForLog
+import org.jitsi.jibri.util.redactRtmpUrls
 import org.jitsi.metaconfig.config
 import org.jitsi.utils.logging2.Logger
 import org.jitsi.utils.logging2.createChildLogger
@@ -112,7 +114,7 @@ class FfmpegCapturer(
      */
     override fun start(sink: Sink) {
         val command = getCommand(sink).withResolution(resolution)
-        logger.info("Starting ffmpeg with command: $command")
+        logger.info("Starting ffmpeg with command: ${command.maskedForLog()}")
         ffmpeg.launch(command)
     }
 
@@ -147,7 +149,9 @@ class FfmpegCapturer(
 
             else -> {
                 if (ffmpegState.runningState is ProcessExited) {
-                    logger.info("Ffmpeg quit abruptly.  Last output line: ${ffmpegState.mostRecentOutput}")
+                    logger.info(
+                        "Ffmpeg quit abruptly.  Last output line: ${ffmpegState.mostRecentOutput.redactRtmpUrls()}"
+                    )
                 }
                 val status = OutputParser.parse(ffmpegState.mostRecentOutput)
                 ffmpegStatusStateMachine.transition(status.toFfmpegEvent(ffmpegState.runningState is ProcessRunning))

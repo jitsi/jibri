@@ -24,6 +24,8 @@ import io.kotest.matchers.collections.contain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.should
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.beInstanceOf
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.Runs
@@ -35,6 +37,7 @@ import io.mockk.verify
 import org.jitsi.jibri.capture.UnsupportedOsException
 import org.jitsi.jibri.sink.Sink
 import org.jitsi.jibri.sink.impl.FileSink
+import org.jitsi.jibri.sink.impl.StreamSink
 import org.jitsi.jibri.status.ComponentState
 import org.jitsi.jibri.status.ErrorScope
 import org.jitsi.jibri.util.JibriSubprocess
@@ -55,7 +58,10 @@ internal class FfmpegCapturerTest : ShouldSpec() {
     private val ffmpegStateHandler = slot<(ProcessState) -> Unit>()
     private val capturerStateUpdates = mutableListOf<ComponentState>()
     private val sink: Sink = FileSink(mockk(relaxed = true), "path")
-    private val logger: Logger = mockk(relaxed = true)
+    private val childLogger: Logger = mockk(relaxed = true)
+    private val logger: Logger = mockk(relaxed = true) {
+        every { createChildLogger(any(), any()) } returns childLogger
+    }
 
     private val ffmpegEncodingState = ProcessState(ProcessRunning(), "frame=42")
     private val ffmpegErrorState = ProcessState(ProcessExited(255), "rtmp://blah Input/output error")
@@ -162,6 +168,46 @@ internal class FfmpegCapturerTest : ShouldSpec() {
                     commandCaptor.captured should contain("x11grab")
                     commandCaptor.captured should contain("alsa")
                 }
+            }
+        }
+        context("streaming") {
+            every { osDetector.getOsType() } returns OsType.LINUX
+            val ffmpegCapturer = createCapturer()
+            should("pass the full stream URL to ffmpeg, but not log the stream key") {
+                ffmpegCapturer.start(StreamSink("rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop"))
+                val commandCaptor = slot<List<String>>()
+                verify { ffmpeg.launch(capture(commandCaptor), any()) }
+                commandCaptor.captured.last() shouldBe "rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop"
+
+                val logged = mutableListOf<Any?>()
+                verify { childLogger.info(captureNullable(logged)) }
+                val logText = logged.joinToString("\n")
+                logText shouldContain "rtmp://a.rtmp.youtube.com/live2/"
+                logText shouldNotContain "abcd-efgh-ijkl-mnop"
+            }
+            should("not log the stream key or keep it in the error when ffmpeg cannot open the stream") {
+                every { ffmpeg.launch(any(), any()) } answers {
+                    ffmpegStateHandler.captured(ffmpegEncodingState)
+                }
+                ffmpegCapturer.start(StreamSink("rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop"))
+                ffmpegStateHandler.captured(
+                    ProcessState(
+                        ProcessExited(255),
+                        "[out#0/flv @ 0x55d5c6c1c840] Error opening output " +
+                            "rtmp://a.rtmp.youtube.com/live2/abcd-efgh-ijkl-mnop: Input/output error"
+                    )
+                )
+
+                val error = capturerStateUpdates.last()
+                error should beInstanceOf<ComponentState.Error>()
+                error as ComponentState.Error
+                error.error should beInstanceOf<BadRtmpUrl>()
+                error.error.detail shouldContain "rtmp://a.rtmp.youtube.com/live2/****"
+                error.error.detail shouldNotContain "abcd-efgh-ijkl-mnop"
+
+                val logged = mutableListOf<Any?>()
+                verify { childLogger.info(captureNullable(logged)) }
+                logged.joinToString("\n") shouldNotContain "abcd-efgh-ijkl-mnop"
             }
         }
         context("with a resolution for this session") {

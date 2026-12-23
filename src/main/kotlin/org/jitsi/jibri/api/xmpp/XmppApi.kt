@@ -35,13 +35,14 @@ import org.jitsi.jibri.service.ServiceParams
 import org.jitsi.jibri.service.impl.SipGatewayServiceParams
 import org.jitsi.jibri.service.impl.StreamingParams
 import org.jitsi.jibri.service.impl.YOUTUBE_URL
-import org.jitsi.jibri.service.impl.isRtmpUrl
 import org.jitsi.jibri.sipgateway.SipClientParams
 import org.jitsi.jibri.status.ComponentState
 import org.jitsi.jibri.status.JibriStatus
 import org.jitsi.jibri.status.JibriStatusManager
 import org.jitsi.jibri.util.TaskPools
 import org.jitsi.jibri.util.getCallUrlInfoFromJid
+import org.jitsi.jibri.util.isRtmpUrl
+import org.jitsi.jibri.util.redactStreamKey
 import org.jitsi.metaconfig.config
 import org.jitsi.utils.logging2.createLogger
 import org.jitsi.xmpp.extensions.jibri.BadRequestPacketExt
@@ -590,9 +591,6 @@ private fun JibriIq.recordingParams(): RequestedRecordingParams? =
             )
         )
     }
-
-/** Replaces the last path segment (the stream key, for an RTMP URL) with a placeholder, for logging. */
-private fun String.redactStreamKey(): String = substringBeforeLast('/') + "/****"
 
 private fun createEnvironmentContext(xmppEnvironment: XmppEnvironmentConfig, mucClient: MucClient) =
     EnvironmentContext("${xmppEnvironment.name}-${mucClient.id}")
