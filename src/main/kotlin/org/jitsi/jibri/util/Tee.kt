@@ -79,10 +79,12 @@ class TeeLogic(inputStream: InputStream) {
      * starting from the time of its creation
      */
     fun addBranch(): InputStream {
-        with(PipedOutputStream()) {
-            branches.add(this)
-            return PipedInputStream(this)
-        }
+        val outputStream = PipedOutputStream()
+        // Connect the streams before adding the branch. [read] may run in another thread, and writing to a
+        // [PipedOutputStream] which is not connected throws.
+        val inputStream = PipedInputStream(outputStream)
+        branches.add(outputStream)
+        return inputStream
     }
 }
 

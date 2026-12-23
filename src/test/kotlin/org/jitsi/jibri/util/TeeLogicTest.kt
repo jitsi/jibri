@@ -22,9 +22,12 @@ import io.kotest.core.spec.IsolationMode
 import io.kotest.core.spec.style.ShouldSpec
 import io.kotest.matchers.shouldBe
 import java.io.BufferedReader
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.ExperimentalTime
 
@@ -65,6 +68,25 @@ internal class TeeLogicTest : ShouldSpec() {
                     reader.readLine() shouldBe "goodbye, world"
                 }
             }
+            context("while branches are being created") {
+                should("not fail") {
+                    // [TeeLogic.read] runs in its own thread, so it can write to a branch as soon as addBranch() makes
+                    // it visible. Repeat to make it likely that a read lands in the middle of an addBranch() call.
+                    repeat(500) {
+                        val busyTee = TeeLogic(EndlessInputStream())
+                        val started = CountDownLatch(1)
+                        val reads = TaskPools.ioPool.submit {
+                            started.countDown()
+                            // Fewer bytes than a pipe can buffer, so that write() never blocks.
+                            repeat(1000) { busyTee.read() }
+                        }
+                        started.await()
+                        repeat(20) { busyTee.addBranch() }
+                        // Throws if any of the reads threw
+                        reads.get(5, TimeUnit.SECONDS)
+                    }
+                }
+            }
         }
         context("end of stream") {
             should("throw EndOfStreamException") {
@@ -87,6 +109,16 @@ internal class TeeLogicTest : ShouldSpec() {
                 reader2.readLine() shouldBe null
             }
         }
+    }
+}
+
+/** An [InputStream] which always has data to read. */
+private class EndlessInputStream : InputStream() {
+    override fun read(): Int = 'x'.code
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        b.fill('x'.code.toByte(), off, off + len)
+        return len
     }
 }
 
