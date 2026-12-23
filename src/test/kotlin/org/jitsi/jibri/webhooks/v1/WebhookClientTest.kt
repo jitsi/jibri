@@ -38,9 +38,16 @@ import org.jitsi.jibri.helpers.inPlaceExecutor
 import org.jitsi.jibri.helpers.resetIoPool
 import org.jitsi.jibri.status.ComponentBusyStatus
 import org.jitsi.jibri.status.ComponentHealthStatus
+import org.jitsi.jibri.status.JibriSessionStatus
 import org.jitsi.jibri.status.JibriStatus
 import org.jitsi.jibri.status.OverallHealth
 import org.jitsi.jibri.util.TaskPools
+import org.jitsi.xmpp.extensions.jibri.JibriIq
+import java.net.ConnectException
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 
 class WebhookClientTest : ShouldSpec({
     isolationMode = IsolationMode.InstancePerLeaf
@@ -60,6 +67,7 @@ class WebhookClientTest : ShouldSpec({
             mapOf()
         )
     )
+    val sessionStatus = JibriSessionStatus("session", JibriIq.Status.ON)
     val client = WebhookClient(
         "test",
         client = HttpClient(MockEngine) {
@@ -79,6 +87,18 @@ class WebhookClientTest : ShouldSpec({
 
                             contains("error") -> {
                                 respondError(HttpStatusCode.BadRequest)
+                            }
+
+                            contains("notfound") -> {
+                                if (contains("/v1/session/status")) {
+                                    respondError(HttpStatusCode.NotFound)
+                                } else {
+                                    respondOk()
+                                }
+                            }
+
+                            contains("refused") -> {
+                                throw ConnectException("Connection refused")
                             }
 
                             else -> error("Unsupported URL")
@@ -154,6 +174,79 @@ class WebhookClientTest : ShouldSpec({
                         requests shouldContainRequestTo "error"
                     }
                 }
+            }
+        }
+        context("has a subscriber that does not support session status") {
+            val infoLogs = mutableListOf<String>()
+            val logHandler = object : Handler() {
+                override fun publish(record: LogRecord) {
+                    if (record.level == Level.INFO) {
+                        infoLogs += record.message
+                    }
+                }
+                override fun flush() {}
+                override fun close() {}
+            }
+            val julLogger = Logger.getLogger(WebhookClient::class.java.name)
+            julLogger.addHandler(logHandler)
+            afterTest { julLogger.removeHandler(logHandler) }
+
+            client.addSubscriber("https://success")
+            client.addSubscriber("https://notfound")
+            client.addSubscriber("https://error")
+            context("calling updateSessionStatus") {
+                client.updateSessionStatus(sessionStatus)
+                should("send a POST to all subscribers at the proper url") {
+                    requests shouldHaveSize 3
+                    requests shouldContainRequestTo "success"
+                    requests shouldContainRequestTo "notfound"
+                    requests shouldContainRequestTo "error"
+                    requests.forEach {
+                        it.url.toString() shouldContain "/v1/session/status"
+                        it.method shouldBe HttpMethod.Post
+                    }
+                }
+                should("send the correct data") {
+                    requests[0].body.contentType shouldBe ContentType.Application.Json
+                    requests[0].body.toByteReadPacket().readText() shouldBe jacksonObjectMapper().writeValueAsString(
+                        JibriEvent.SessionEvent("test", sessionStatus)
+                    )
+                }
+                should("log the 404 at info") {
+                    infoLogs.filter { it.contains("notfound") } shouldHaveSize 1
+                }
+                context("and calling updateSessionStatus again") {
+                    requests.clear()
+                    client.updateSessionStatus(sessionStatus)
+                    should("still send it to all subscribers") {
+                        requests shouldHaveSize 3
+                        requests shouldContainRequestTo "notfound"
+                    }
+                    should("not log the second 404 at info") {
+                        infoLogs.filter { it.contains("notfound") } shouldHaveSize 1
+                    }
+                }
+                context("and calling updateStatus") {
+                    requests.clear()
+                    client.updateStatus(goodStatus)
+                    should("send it to all subscribers") {
+                        requests shouldHaveSize 3
+                        requests shouldContainRequestTo "notfound"
+                        requests.forEach { it.url.toString() shouldContain "/v1/status" }
+                    }
+                }
+            }
+        }
+        context("has a subscriber that refuses connections") {
+            client.addSubscriber("https://success")
+            client.addSubscriber("https://refused")
+            should("not throw from updateStatus") {
+                client.updateStatus(goodStatus)
+                requests shouldContainRequestTo "success"
+            }
+            should("not throw from updateSessionStatus") {
+                client.updateSessionStatus(sessionStatus)
+                requests shouldContainRequestTo "success"
             }
         }
     }

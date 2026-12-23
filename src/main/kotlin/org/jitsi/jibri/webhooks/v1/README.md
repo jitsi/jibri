@@ -45,3 +45,21 @@ Success response:
 Code: `200 OK`
 
 Data: body will be ignored
+
+### Session status updates
+Jibri pushes the status of a session (started with the HTTP API) when the session starts, stops or fails.
+
+URL: `/v1/session/status`
+
+method: `POST`
+
+Data: `{"jibriId": "[String]", "session": [a JibriSessionStatus]}`
+
+Success response:
+
+Code: `200 OK`
+
+Data: body will be ignored
+
+This endpoint is optional. Jibri sends the session status updates to all subscribers. When a subscriber answers
+`404 Not Found`, Jibri logs the first such answer at info level and later ones at debug level.

@@ -42,6 +42,7 @@ import org.jitsi.jwt.JwtInfo
 import org.jitsi.jwt.RefreshingJwt
 import org.jitsi.metaconfig.optionalconfig
 import org.jitsi.utils.logging2.createLogger
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArraySet
 import javax.net.ssl.SSLContext
 
@@ -58,6 +59,12 @@ class WebhookClient(
 ) {
     private val logger = createLogger()
     private val webhookSubscribers: MutableSet<String> = CopyOnWriteArraySet()
+
+    /**
+     * The subscribers that answered 404 to a session status update at least once. The session status endpoint is
+     * optional, so Jibri logs the first 404 from a subscriber at INFO and later ones at DEBUG.
+     */
+    private val sessionStatusNotFoundLogged: MutableSet<String> = CopyOnWriteArraySet()
     private val jwtInfo: JwtInfo? by optionalconfig {
         "jibri.jwt-info".from(Config.configSource)
             .convertFrom(JwtInfo.Companion::fromConfig)
@@ -85,6 +92,7 @@ class WebhookClient(
 
     fun removeSubscriber(subscriberBaseUrl: String) {
         webhookSubscribers.remove(subscriberBaseUrl)
+        sessionStatusNotFoundLogged.remove(subscriberBaseUrl)
     }
 
     fun updateStatus(status: JibriStatus) = runBlocking {
@@ -102,6 +110,8 @@ class WebhookClient(
                     }
                 } catch (e: HttpRequestTimeoutException) {
                     logger.error("Request to $subscriberBaseUrl timed out")
+                } catch (e: IOException) {
+                    logger.error("Request to $subscriberBaseUrl failed: $e")
                 }
             }
         }
@@ -117,11 +127,27 @@ class WebhookClient(
                         setBody(JibriEvent.SessionEvent(jibriId, session))
                     }
                     logger.debug { "Got response from $subscriberBaseUrl: $resp" }
-                    if (resp.status != HttpStatusCode.OK) {
-                        logger.error("Error updating session for webhook subscriber $subscriberBaseUrl: $resp")
+                    when (resp.status) {
+                        HttpStatusCode.OK -> {}
+
+                        HttpStatusCode.NotFound -> {
+                            if (sessionStatusNotFoundLogged.add(subscriberBaseUrl)) {
+                                logger.info(
+                                    "Webhook subscriber $subscriberBaseUrl does not support session status, " +
+                                        "will log later 404 answers at debug: $resp"
+                                )
+                            } else {
+                                logger.debug { "Webhook subscriber $subscriberBaseUrl answered 404: $resp" }
+                            }
+                        }
+
+                        else ->
+                            logger.error("Error updating session for webhook subscriber $subscriberBaseUrl: $resp")
                     }
                 } catch (e: HttpRequestTimeoutException) {
                     logger.error("Request to $subscriberBaseUrl timed out")
+                } catch (e: IOException) {
+                    logger.error("Request to $subscriberBaseUrl failed: $e")
                 }
             }
         }
