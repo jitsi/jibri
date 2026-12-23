@@ -43,6 +43,10 @@ import org.jitsi.jibri.status.JibriStatus
 import org.jitsi.jibri.status.OverallHealth
 import org.jitsi.jibri.util.TaskPools
 import org.jitsi.xmpp.extensions.jibri.JibriIq
+import java.util.logging.Handler
+import java.util.logging.Level
+import java.util.logging.LogRecord
+import java.util.logging.Logger
 
 class WebhookClientTest : ShouldSpec({
     isolationMode = IsolationMode.InstancePerLeaf
@@ -90,10 +94,6 @@ class WebhookClientTest : ShouldSpec({
                                 } else {
                                     respondOk()
                                 }
-                            }
-
-                            contains("down") -> {
-                                respondError(HttpStatusCode.NotFound)
                             }
 
                             else -> error("Unsupported URL")
@@ -172,6 +172,20 @@ class WebhookClientTest : ShouldSpec({
             }
         }
         context("has a subscriber that does not support session status") {
+            val infoLogs = mutableListOf<String>()
+            val logHandler = object : Handler() {
+                override fun publish(record: LogRecord) {
+                    if (record.level == Level.INFO) {
+                        infoLogs += record.message
+                    }
+                }
+                override fun flush() {}
+                override fun close() {}
+            }
+            val julLogger = Logger.getLogger(WebhookClient::class.java.name)
+            julLogger.addHandler(logHandler)
+            afterTest { julLogger.removeHandler(logHandler) }
+
             client.addSubscriber("https://success")
             client.addSubscriber("https://notfound")
             client.addSubscriber("https://error")
@@ -193,63 +207,27 @@ class WebhookClientTest : ShouldSpec({
                         JibriEvent.SessionEvent("test", sessionStatus)
                     )
                 }
+                should("log the 404 at info") {
+                    infoLogs.filter { it.contains("notfound") } shouldHaveSize 1
+                }
                 context("and calling updateSessionStatus again") {
                     requests.clear()
                     client.updateSessionStatus(sessionStatus)
-                    should("not send it to the subscriber that returned 404") {
-                        requests shouldHaveSize 2
-                        requests shouldNotContainRequestTo "notfound"
+                    should("still send it to all subscribers") {
+                        requests shouldHaveSize 3
+                        requests shouldContainRequestTo "notfound"
+                    }
+                    should("not log the second 404 at info") {
+                        infoLogs.filter { it.contains("notfound") } shouldHaveSize 1
                     }
                 }
                 context("and calling updateStatus") {
                     requests.clear()
                     client.updateStatus(goodStatus)
-                    should("still send it to all subscribers") {
+                    should("send it to all subscribers") {
                         requests shouldHaveSize 3
                         requests shouldContainRequestTo "notfound"
                         requests.forEach { it.url.toString() shouldContain "/v1/status" }
-                    }
-                    context("and calling updateSessionStatus again") {
-                        requests.clear()
-                        client.updateSessionStatus(sessionStatus)
-                        should("still not send it to the subscriber that returned 404") {
-                            requests shouldHaveSize 2
-                            requests shouldNotContainRequestTo "notfound"
-                        }
-                    }
-                }
-                context("and adding the subscriber again") {
-                    client.removeSubscriber("https://notfound")
-                    client.addSubscriber("https://notfound")
-                    requests.clear()
-                    client.updateSessionStatus(sessionStatus)
-                    should("send it session status again") {
-                        requests shouldHaveSize 3
-                        requests shouldContainRequestTo "notfound"
-                    }
-                }
-            }
-        }
-        context("has a subscriber that returns 404 for all requests") {
-            client.addSubscriber("https://success")
-            client.addSubscriber("https://down")
-            client.updateSessionStatus(sessionStatus)
-            context("calling updateSessionStatus again") {
-                requests.clear()
-                client.updateSessionStatus(sessionStatus)
-                should("not send it to the subscriber") {
-                    requests shouldHaveSize 1
-                    requests shouldNotContainRequestTo "down"
-                }
-            }
-            context("calling updateStatus, which fails for the subscriber") {
-                client.updateStatus(goodStatus)
-                context("and then updateSessionStatus") {
-                    requests.clear()
-                    client.updateSessionStatus(sessionStatus)
-                    should("send session status to the subscriber again") {
-                        requests shouldHaveSize 2
-                        requests shouldContainRequestTo "down"
                     }
                 }
             }
@@ -259,8 +237,4 @@ class WebhookClientTest : ShouldSpec({
 
 infix fun List<HttpRequestData>.shouldContainRequestTo(host: String) {
     this.find { it.url.host.contains(host) } shouldNotBe null
-}
-
-infix fun List<HttpRequestData>.shouldNotContainRequestTo(host: String) {
-    this.find { it.url.host.contains(host) } shouldBe null
 }

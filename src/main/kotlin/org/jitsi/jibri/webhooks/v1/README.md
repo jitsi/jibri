@@ -61,7 +61,5 @@ Code: `200 OK`
 
 Data: body will be ignored
 
-This endpoint is optional. When a subscriber answers `404 Not Found`, Jibri does not send it more session status
-updates until Jibri restarts, or until a status update to that subscriber fails. Jibri continues to send it the
-status updates above. A subscriber that implements this endpoint must not answer `404 Not Found` for other errors,
-for example for a session that it does not know.
+This endpoint is optional. Jibri sends the session status updates to all subscribers. When a subscriber answers
+`404 Not Found`, Jibri logs the first such answer at info level and later ones at debug level.

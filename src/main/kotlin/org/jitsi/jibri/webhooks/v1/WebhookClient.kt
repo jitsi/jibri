@@ -60,11 +60,10 @@ class WebhookClient(
     private val webhookSubscribers: MutableSet<String> = CopyOnWriteArraySet()
 
     /**
-     * The subscribers that answered 404 to a session status update. The session status endpoint is optional, so
-     * Jibri stops sending session status updates to these subscribers. A failed status update removes the
-     * subscriber from this set, because then the 404 can come from a subscriber that is not fully up.
+     * The subscribers that answered 404 to a session status update at least once. The session status endpoint is
+     * optional, so Jibri logs the first 404 from a subscriber at INFO and later ones at DEBUG.
      */
-    private val sessionStatusUnsupported: MutableSet<String> = CopyOnWriteArraySet()
+    private val sessionStatusNotFoundLogged: MutableSet<String> = CopyOnWriteArraySet()
     private val jwtInfo: JwtInfo? by optionalconfig {
         "jibri.jwt-info".from(Config.configSource)
             .convertFrom(JwtInfo.Companion::fromConfig)
@@ -92,7 +91,7 @@ class WebhookClient(
 
     fun removeSubscriber(subscriberBaseUrl: String) {
         webhookSubscribers.remove(subscriberBaseUrl)
-        sessionStatusUnsupported.remove(subscriberBaseUrl)
+        sessionStatusNotFoundLogged.remove(subscriberBaseUrl)
     }
 
     fun updateStatus(status: JibriStatus) = runBlocking {
@@ -107,29 +106,17 @@ class WebhookClient(
                     logger.debug { "Got response from $subscriberBaseUrl: $resp" }
                     if (resp.status != HttpStatusCode.OK) {
                         logger.error("Error updating health for webhook subscriber $subscriberBaseUrl: $resp")
-                        resetSessionStatusSupport(subscriberBaseUrl)
                     }
                 } catch (e: HttpRequestTimeoutException) {
                     logger.error("Request to $subscriberBaseUrl timed out")
-                    resetSessionStatusSupport(subscriberBaseUrl)
                 }
             }
         }
     }
 
-    private fun resetSessionStatusSupport(subscriberBaseUrl: String) {
-        if (sessionStatusUnsupported.remove(subscriberBaseUrl)) {
-            logger.info("Will try to send session status updates to webhook subscriber $subscriberBaseUrl again.")
-        }
-    }
-
     fun updateSessionStatus(session: JibriSessionStatus) = runBlocking {
-        val (skipped, subscribers) = webhookSubscribers.partition { it in sessionStatusUnsupported }
-        logger.debug {
-            "Updating ${subscribers.size} subscribers of the session status" +
-                if (skipped.isEmpty()) "" else ", skipping $skipped (no session status support)"
-        }
-        subscribers.forEach { subscriberBaseUrl ->
+        logger.debug { "Updating ${webhookSubscribers.size} subscribers of the session status" }
+        webhookSubscribers.forEach { subscriberBaseUrl ->
             launch(TaskPools.ioPool.asCoroutineDispatcher()) {
                 logger.debug { "Sending request to $subscriberBaseUrl" }
                 try {
@@ -141,11 +128,13 @@ class WebhookClient(
                         HttpStatusCode.OK -> {}
 
                         HttpStatusCode.NotFound -> {
-                            if (sessionStatusUnsupported.add(subscriberBaseUrl)) {
+                            if (sessionStatusNotFoundLogged.add(subscriberBaseUrl)) {
                                 logger.info(
                                     "Webhook subscriber $subscriberBaseUrl does not support session status, " +
-                                        "will not send it session status updates: $resp"
+                                        "will log later 404 answers at debug: $resp"
                                 )
+                            } else {
+                                logger.debug { "Webhook subscriber $subscriberBaseUrl answered 404: $resp" }
                             }
                         }
 
